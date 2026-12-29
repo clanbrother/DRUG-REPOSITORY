@@ -14,7 +14,7 @@ var MASCOT='<svg class="mascot" viewBox="0 0 120 120" aria-hidden="true">'+
 '<path class="spark" d="M16 26l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" fill="#ffd45c"/>'+
 '<path class="spark two" d="M103 74l2.500 6.500 6.500 2.500-6.500 2.500-2.500 6.500-2.500-6.500-6.500-2.500 6.500-2.500z" fill="#8fd9b4"/></svg>';
 
-function blank(){return {added:{},extra:{},recent:[]};}
+function blank(){return {added:{},extra:{},recent:[],removed:{},rx:[]};}
 function load(){
   var raw=null;
   try{raw=localStorage.getItem(KEY);}catch(e){}
@@ -57,7 +57,7 @@ function all(){
   Object.keys(store.extra).forEach(function(id){
     if(!has(baseIds,id)&&!has(store.added,id))mine.push({id:id,name:store.extra[id].name||id,use:'No longer in the main list',cat:'',mine:false});
   });
-  return base.concat(mine).sort(function(a,b){return a.name.localeCompare(b.name);});
+  return base.concat(mine).filter(function(d){return !has(store.removed,d.id);}).sort(function(a,b){return a.name.localeCompare(b.name);});
 }
 function find(id){return all().filter(function(d){return d.id===id;})[0];}
 function link(d){return '#/drug/'+encodeURIComponent(d.id);}
@@ -144,9 +144,11 @@ function detail(id){
     }),
     !d.mine&&has(window.DETAILS,id)?h('p',{'class':'src'},'Side effects, directions and age summarised from the ',h('a',{href:window.DETAILS[id].src,target:'_blank',rel:'noopener'},'NHS (UK) page'),' on 29 Dec 2026.'):null,
     h('button',{type:'button','class':x.checked?'done':'alt','aria-pressed':x.checked?'true':'false',onclick:function(){setExtra(id,'checked',x.checked?'':'yes');if(save(x.checked?'Tick removed':'Marked as checked'))detail(id);}},x.checked?'\u2713 Checked by you':'Mark as checked'),
+    h('button',{type:'button',onclick:function(){rxDraft={name:d.name,use:''};location.hash='#/prescribed';}},'Prescribe this'),
     h('h2',{},'My note'),note,
     h('button',{type:'button',onclick:function(){setExtra(id,'note',note.value.trim());save('Note saved');}},'Save note'),
     h('button',{type:'button','class':'alt',onclick:function(){location.hash='#/edit/'+encodeURIComponent(id);}},'Add or edit details'),
+    h('button',{type:'button','class':'del',onclick:function(){removeDrug(d);}},'Delete this medicine'),
     h('p',{'class':'warn'},d.mine?'You typed this entry. Check it against a standard reference before use.':'This list has not been clinically checked. Confirm use, dose and age limits in a standard reference.')];
   view.replaceChildren();
   view.append.apply(view,kids.flat(3).filter(Boolean));
@@ -173,17 +175,12 @@ function form(editId,prefill){
   FIELDS.forEach(function(f){kids.push(field(f[0],f[1],x[f[0]],true));});
   kids.push(field('note','My note',x.note,true));
   kids.push(h('button',{type:'button',onclick:submit},d?'Save':'Save drug'));
-  if(d&&d.mine)kids.push(h('button',{type:'button','class':'del',onclick:function(){
-    if(!confirm('Delete '+d.name+' and its notes?'))return;
-    delete store.added[d.id];delete store.extra[d.id];
-    store.recent=store.recent.filter(function(r){return r!==d.id;});
-    if(save()){toast('Deleted');location.hash='#/';}
-  }},'Delete this drug'));
   function submit(){
     var id=d?d.id:idOf(inputs.name.value);
     if(!builtIn){
       var name=inputs.name.value.trim(),use=inputs.use.value.trim();
       if(!name||!use){toast('Enter the drug name and what it is used for');return;}
+      if(!d&&has(store.removed,id)&&has(baseIds,id)){delete store.removed[id];if(save('That medicine was deleted earlier. It is back now.'))location.hash=link(baseIds[id]);return;}
       if(!d&&find(id)){toast('Already in the list');location.hash=link(find(id));return;}
       store.added[id]={name:name,use:use};
     }
@@ -191,6 +188,68 @@ function form(editId,prefill){
     if(save('Saved'))location.hash='#/drug/'+encodeURIComponent(id);
   }
   view.replaceChildren.apply(view,kids);
+}
+
+function removeDrug(d){
+  if(!confirm(d.mine?'Delete '+d.name+' and its notes? This cannot be undone.':'Delete '+d.name+' from your list? You can bring it back from My notes.'))return;
+  if(d.mine){delete store.added[d.id];delete store.extra[d.id];}
+  else store.removed[d.id]=d.name;
+  store.recent=store.recent.filter(function(r){return r!==d.id;});
+  if(save()){toast('Deleted');location.hash='#/';}
+}
+
+/* Prescribed: a dated log of medicine and reason. No patient details are asked for. */
+var rxDraft=null;
+function two(n){return (n<10?'0':'')+n;}
+function niceDate(v){return new Date(v+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});}
+function niceTime(v){var p=v.split(':'),n=+p[0];return (n%12||12)+':'+p[1]+(n<12?' am':' pm');}
+function prescribed(){
+  var now=new Date(),draft=rxDraft||{};rxDraft=null;
+  var date=h('input',{type:'date',id:'rx-date'}),time=h('input',{type:'time',id:'rx-time'});
+  date.value=now.getFullYear()+'-'+two(now.getMonth()+1)+'-'+two(now.getDate());
+  time.value=two(now.getHours())+':'+two(now.getMinutes());
+  var name=h('input',{id:'rx-name',autocomplete:'off',placeholder:'Start typing the drug name',oninput:suggest});
+  var why=h('input',{id:'rx-for',autocomplete:'off',placeholder:'For example: fever'});
+  name.value=draft.name||'';why.value=draft.use||'';
+  var picks=h('div',{'class':'chips picks'});
+  function suggest(){
+    var q=idOf(name.value);picks.replaceChildren();
+    if(q.length<2)return;
+    var hits=all().filter(function(d){return d.id.indexOf(q)>-1;}).sort(function(a,b){return (b.id.indexOf(q)===0)-(a.id.indexOf(q)===0);}).slice(0,5);
+    if(hits.length===1&&hits[0].id===q)return;
+    hits.forEach(function(d){picks.append(h('button',{type:'button',onclick:function(){name.value=d.name;picks.replaceChildren();why.focus();}},d.name));});
+  }
+  function preview(){
+    var item={date:date.value,time:time.value,name:name.value.trim(),use:why.value.trim()};
+    if(!item.date||!item.time||!item.name||!item.use){toast('Fill in date, time, drug name and what it is for');return;}
+    function line(k,v){return h('div',{'class':'line'},h('small',{},k),h('strong',{},v));}
+    var warn=!all().some(function(d){return d.id===idOf(item.name);});
+    sheet.replaceChildren(h('div',{'class':'panel'},h('h2',{},'Preview'),
+      line('Date',niceDate(item.date)),line('Time',niceTime(item.time)),line('Drug name',item.name),line('For what',item.use),
+      warn?h('p',{'class':'warn'},'This name is not in your medicine list. Check the spelling.'):null,
+      h('button',{type:'button',onclick:function(){
+        item.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+        store.rx.push(item);
+        if(save('Saved to Prescribed')){closeSheet();prescribed();}else store.rx.pop();
+      }},'Confirm and save'),
+      h('button',{type:'button','class':'alt',onclick:closeSheet},'Go back and edit')));
+    sheet.hidden=false;
+  }
+  var log=store.rx.slice().sort(function(a,b){return (b.date+b.time).localeCompare(a.date+a.time);});
+  view.replaceChildren(h('h1',{style:'padding-top:4px'},'Prescribed'),
+    h('div',{'class':'two'},h('label',{},'Date',date),h('label',{},'Time',time)),
+    h('label',{},'Drug name',name),picks,h('label',{},'For what',why),
+    h('button',{type:'button',onclick:preview},'Preview'),
+    h('h2',{},log.length?'Prescribed drugs ('+log.length+')':'Prescribed drugs'),
+    log.length?h('div',{},log.map(function(r){
+      return h('div',{'class':'rx'},h('span',{'class':'txt'},h('strong',{},r.name),h('span',{},r.use),h('small',{},niceDate(r.date)+', '+niceTime(r.time))),
+        h('button',{type:'button','aria-label':'Delete entry for '+r.name,onclick:function(){
+          if(!confirm('Delete this entry for '+r.name+'? This cannot be undone.'))return;
+          store.rx=store.rx.filter(function(e){return e.id!==r.id;});
+          if(save()){toast('Entry deleted');prescribed();}
+        }},'\u2715'));
+    })):h('p',{'class':'empty'},'Nothing saved yet.'));
+  suggest();
 }
 
 function notes(){
@@ -207,12 +266,19 @@ function notes(){
       return r;
     })));
   }else view.append(h('p',{'class':'empty'},'Nothing saved yet. Open a medicine to write a note.'));
-  view.append(h('h2',{},'Backup'),h('p',{},'Notes and added drugs stay on this phone only. Save a backup after each camp.'),
+  var gone=Object.keys(store.removed);
+  if(gone.length){
+    view.append(h('h2',{},'Deleted medicines'),h('div',{},gone.map(function(id){
+      return h('div',{'class':'rx'},h('span',{'class':'txt'},h('strong',{},store.removed[id])),
+        h('button',{type:'button','class':'wide',onclick:function(){delete store.removed[id];if(save('Brought back'))notes();}},'Bring back'));
+    })));
+  }
+  view.append(h('h2',{},'Backup'),h('p',{},'Notes, added drugs and the prescribed list stay on this phone only. Save a backup after each camp.'),
     h('button',{type:'button',onclick:backup},'Save backup file'),
     h('label',{'class':'file','for':'imp'},'Restore from backup'),picker);
 }
 function backup(){
-  var json=JSON.stringify({app:'drug-directory',version:1,added:store.added,extra:store.extra},null,1);
+  var json=JSON.stringify({app:'drug-directory',version:1,added:store.added,extra:store.extra,removed:store.removed,rx:store.rx},null,1);
   var name='drug-directory-backup-'+new Date().toISOString().slice(0,10)+'.json';
   if(window.AndroidApp){window.AndroidApp.saveBackup(json,name);return;}
   var blob=new Blob([json],{type:'application/json'});
@@ -236,6 +302,13 @@ function restore(data){
       else if(cur!==inc[k]&&cur.indexOf(inc[k])<0)setExtra(id,k,cur+'\n'+inc[k]);
     });
   });
+  Object.keys(data.removed||{}).forEach(function(id){
+    if(has(baseIds,id)&&!has(store.extra,id))store.removed[id]=baseIds[id].name;
+  });
+  (Array.isArray(data.rx)?data.rx:[]).forEach(function(r){
+    if(r&&['id','date','time','name','use'].every(function(k){return typeof r[k]==='string';})&&
+      !store.rx.some(function(e){return e.id===r.id;}))store.rx.push({id:r.id,date:r.date,time:r.time,name:r.name,use:r.use});
+  });
   if(save('Backup restored'))notes();
 }
 
@@ -258,7 +331,7 @@ function drawSheet(){
   var box=h('div',{'class':'panel'});
   if(newer()){
     box.append(h('h2',{},'New update ready'),h('ul',{},(latest.notes||[]).map(function(n){return h('li',{},String(n));})),
-      h('p',{},'Your notes and added drugs will stay as they are.'),
+      h('p',{},'Your notes, added drugs and prescribed list will stay as they are.'),
       h('button',{type:'button',onclick:applyUpdate},'Update now'));
   }else{
     box.append(h('h2',{},checkFailed?'Could not check':'You are up to date'),
@@ -287,9 +360,11 @@ function route(){
   var page=parts[0],arg='';
   try{arg=decodeURIComponent(parts.slice(1).join('/'));}catch(e){}
   var tab='home';
+  closeSheet();
   if(page==='drug')detail(arg);
   else if(page==='edit')form(arg);
   else if(page==='add'){tab='add';form(null,arg);}
+  else if(page==='prescribed'){tab='rx';prescribed();}
   else if(page==='notes'){tab='notes';notes();}
   else if(page==='all')browse();
   else home();
