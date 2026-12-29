@@ -212,8 +212,11 @@ function notes(){
     h('label',{'class':'file','for':'imp'},'Restore from backup'),picker);
 }
 function backup(){
-  var blob=new Blob([JSON.stringify({app:'drug-directory',version:1,added:store.added,extra:store.extra},null,1)],{type:'application/json'});
-  var a=h('a',{href:URL.createObjectURL(blob),download:'drug-directory-backup-'+new Date().toISOString().slice(0,10)+'.json'});
+  var json=JSON.stringify({app:'drug-directory',version:1,added:store.added,extra:store.extra},null,1);
+  var name='drug-directory-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  if(window.AndroidApp){window.AndroidApp.saveBackup(json,name);return;}
+  var blob=new Blob([json],{type:'application/json'});
+  var a=h('a',{href:URL.createObjectURL(blob),download:name});
   document.body.append(a);a.click();a.remove();
   setTimeout(function(){URL.revokeObjectURL(a.href);},5000);
 }
