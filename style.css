@@ -91,3 +91,5 @@ button.done{background:var(--mint);border-color:#4cc48a;color:#14603c}
 .rx small{color:var(--soft)}
 .rx button{flex:none;width:44px;min-height:44px;margin:0;padding:0;background:#fff;color:#b42347;border-color:#f3b6c5}
 .rx button.wide{width:auto;padding:0 14px;color:var(--main);border-color:var(--main)}
+#rx-search{margin-bottom:10px}
+.picks button.more{background:#fff;border-color:var(--main);color:var(--main)}

@@ -209,23 +209,53 @@ function prescribed(){
   date.value=now.getFullYear()+'-'+two(now.getMonth()+1)+'-'+two(now.getDate());
   time.value=two(now.getHours())+':'+two(now.getMinutes());
   var name=h('input',{id:'rx-name',autocomplete:'off',placeholder:'Start typing the drug name',oninput:suggest});
-  var why=h('input',{id:'rx-for',autocomplete:'off',placeholder:'For example: fever'});
+  var why=h('input',{id:'rx-for',autocomplete:'off',placeholder:'For example: fever',oninput:byReason});
   name.value=draft.name||'';why.value=draft.use||'';
   var picks=h('div',{'class':'chips picks'});
   function suggest(){
-    var q=idOf(name.value);picks.replaceChildren();
+    var q=idOf(name.value);picks.replaceChildren();byReason();
     if(q.length<2)return;
     var hits=all().filter(function(d){return d.id.indexOf(q)>-1;}).sort(function(a,b){return (b.id.indexOf(q)===0)-(a.id.indexOf(q)===0);}).slice(0,5);
     if(hits.length===1&&hits[0].id===q)return;
     hits.forEach(function(d){picks.append(h('button',{type:'button',onclick:function(){name.value=d.name;picks.replaceChildren();why.focus();}},d.name));});
   }
+  var forPicks=h('div',{});
+  /* Medicines whose "used for" text matches. Her own past choices come first. */
+  function byReason(){
+    forPicks.replaceChildren();
+    var q=why.value.trim().toLowerCase();
+    if(q.length<3||name.value.trim())return;
+    var words=q.split(/\s+/);
+    var past={};store.rx.forEach(function(r){if(r.use.toLowerCase().indexOf(q)>-1){var k=idOf(r.name);past[k]=(past[k]||0)+1;}});
+    function rank(d){return (past[d.id]||0)*10+(has(window.DETAILS,d.id)||extraOf(d.id).checked?1:0);}
+    var hits=all().filter(function(d){
+      /* match within one phrase, and skip "without fever" or "... prevention" phrases unless asked for */
+      return past[d.id]||d.use.toLowerCase().split(/[,;:]/).some(function(phrase){
+        if(/\b(without|not|except|avoid)\b/.test(phrase)||(/\b(prevention|vaccine)\b/.test(phrase)&&!/prevent|vaccin/.test(q)))return false;
+        var text=' '+phrase.replace(/[^a-z0-9]+/g,' ');
+        return words.every(function(w){return text.indexOf(' '+w)>-1;});
+      });
+    }).sort(function(a,b){return rank(b)-rank(a);});
+    if(!hits.length){forPicks.append(h('p',{'class':'empty'},'No medicine listed for this. You can still type any drug name.'));return;}
+    var box=h('div',{'class':'chips picks'}),shown=0;
+    var more=h('button',{type:'button','class':'more',onclick:next},'More');
+    function next(){
+      more.remove();
+      hits.slice(shown,shown+8).forEach(function(d){box.append(h('button',{type:'button',onclick:function(){name.value=d.name;forPicks.replaceChildren();picks.replaceChildren();}},d.name));});
+      shown+=8;if(shown<hits.length)box.append(more);
+    }
+    next();
+    forPicks.append(h('p',{'class':'src'},'Listed for this ('+hits.length+'). Not clinically checked.'),box);
+  }
   function preview(){
     var item={date:date.value,time:time.value,name:name.value.trim(),use:why.value.trim()};
     if(!item.date||!item.time||!item.name||!item.use){toast('Fill in date, time, drug name and what it is for');return;}
     function line(k,v){return h('div',{'class':'line'},h('small',{},k),h('strong',{},v));}
-    var warn=!all().some(function(d){return d.id===idOf(item.name);});
+    var chosen=find(idOf(item.name)),warn=!chosen;
+    var caution=chosen?[!chosen.mine&&has(window.DETAILS,chosen.id)?window.DETAILS[chosen.id].age:'',extraOf(chosen.id).age].filter(Boolean).join('\n'):'';
     sheet.replaceChildren(h('div',{'class':'panel'},h('h2',{},'Preview'),
       line('Date',niceDate(item.date)),line('Time',niceTime(item.time)),line('Drug name',item.name),line('For what',item.use),
+      caution?h('p',{'class':'warn val'},'Age and cautions: '+caution):null,
       warn?h('p',{'class':'warn'},'This name is not in your medicine list. Check the spelling.'):null,
       h('button',{type:'button',onclick:function(){
         item.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -236,19 +266,28 @@ function prescribed(){
     sheet.hidden=false;
   }
   var log=store.rx.slice().sort(function(a,b){return (b.date+b.time).localeCompare(a.date+a.time);});
-  view.replaceChildren(h('h1',{style:'padding-top:4px'},'Prescribed'),
-    h('div',{'class':'two'},h('label',{},'Date',date),h('label',{},'Time',time)),
-    h('label',{},'Drug name',name),picks,h('label',{},'For what',why),
-    h('button',{type:'button',onclick:preview},'Preview'),
-    h('h2',{},log.length?'Prescribed drugs ('+log.length+')':'Prescribed drugs'),
-    log.length?h('div',{},log.map(function(r){
+  var list=h('div',{});
+  var find_=h('input',{type:'search',id:'rx-search',autocomplete:'off',placeholder:'Search by drug name or for what','aria-label':'Search prescribed drugs',oninput:drawLog});
+  function drawLog(){
+    var words=find_.value.toLowerCase().split(/\s+/).filter(Boolean);
+    var found=log.filter(function(r){var t=(r.name+' '+r.use).toLowerCase();return words.every(function(w){return t.indexOf(w)>-1;});});
+    list.replaceChildren.apply(list,found.length?found.map(entry):[h('p',{'class':'empty'},log.length?'No saved entry matches.':'Nothing saved yet.')]);
+  }
+  function entry(r){
       return h('div',{'class':'rx'},h('span',{'class':'txt'},h('strong',{},r.name),h('span',{},r.use),h('small',{},niceDate(r.date)+', '+niceTime(r.time))),
         h('button',{type:'button','aria-label':'Delete entry for '+r.name,onclick:function(){
           if(!confirm('Delete this entry for '+r.name+'? This cannot be undone.'))return;
           store.rx=store.rx.filter(function(e){return e.id!==r.id;});
           if(save()){toast('Entry deleted');prescribed();}
         }},'\u2715'));
-    })):h('p',{'class':'empty'},'Nothing saved yet.'));
+  }
+  view.replaceChildren(h('h1',{style:'padding-top:4px'},'Prescribed'),
+    h('div',{'class':'two'},h('label',{},'Date',date),h('label',{},'Time',time)),
+    h('label',{},'Drug name',name),picks,h('label',{},'For what',why),forPicks,
+    h('button',{type:'button',onclick:preview},'Preview'),
+    h('h2',{},log.length?'Prescribed drugs ('+log.length+')':'Prescribed drugs'),
+    log.length?find_:'',list);
+  drawLog();
   suggest();
 }
 
