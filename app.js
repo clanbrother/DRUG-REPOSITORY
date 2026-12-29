@@ -284,7 +284,7 @@ function prescribed(){
   view.replaceChildren(h('h1',{style:'padding-top:4px'},'Prescribed'),
     h('div',{'class':'two'},h('label',{},'Date',date),h('label',{},'Time',time)),
     h('label',{},'Drug name',name),picks,h('label',{},'For what',why),forPicks,
-    h('button',{type:'button',onclick:preview},'Preview'),
+    h('button',{type:'button',onclick:preview},'Prescribe'),
     h('h2',{},log.length?'Prescribed drugs ('+log.length+')':'Prescribed drugs'),
     log.length?find_:'',list);
   drawLog();
